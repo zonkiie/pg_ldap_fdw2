@@ -1042,13 +1042,9 @@ ldap2_fdw_GetForeignPlan(PlannerInfo *root,
 		char *ast_str = nodeToString(scan_clauses);
 		clause = (Node *) linitial(scan_clauses);
 		elog(INFO, "Filter-AST als String: %s", ast_str ? ast_str : "NULL/NIL");
-		DEBUGPOINT;
 		char * filter_i = expr_to_ldap_filter(clause, root, baserel, foreignTableId);
-		DEBUGPOINT;
 		elog(INFO, "Filter_i als String: %s", filter_i ? filter_i : "NULL/NIL");
-		DEBUGPOINT;
 		if(filter_i != NULL) filter = pstrdup(filter_i);
-		DEBUGPOINT;
 		elog(INFO, "Filter als String: %s", filter ? filter : "NULL/NIL");
 	}
 	else if(num_clauses > 1)
@@ -1099,7 +1095,6 @@ ldap2_fdw_GetForeignPlan(PlannerInfo *root,
 		ListCell *lc_em;
 		foreach(lc_em, ec->ec_members)
 		{
-			DEBUGPOINT;
 			EquivalenceMember *em = (EquivalenceMember *) lfirst(lc_em);
 			List *single_sortkeys = NIL;
 			elog(INFO, "em->em_relids: %d, baserel->relids: %d\n", em->em_relids, baserel->relids);
@@ -1107,7 +1102,6 @@ ldap2_fdw_GetForeignPlan(PlannerInfo *root,
 			//if (bms_is_member(em->em_relids, baserel->relids))
 			if (bms_is_subset(em->em_relids, baserel->relids))
 			{
-				DEBUGPOINT;
 				Node *expr = (Node*)em->em_expr;
 				char *ast_str = nodeToString(expr);
 				
@@ -1123,10 +1117,8 @@ ldap2_fdw_GetForeignPlan(PlannerInfo *root,
 				// Jetzt prüfen, ob der Ausdruck eine Tabellenspalte (Var) ist
 				if (IsA(expr, Var))
 				{
-					DEBUGPOINT;
 					Var *var = (Var *) expr;
 					AttrNumber attnum = var->varattno;
-					DEBUGPOINT;
 					
 					// Hole den Attributnamen (Spaltennamen) über den Katalog oder dein FDW-Mapping
 					//char *colname = get_attname(baserel->relid, attnum, false);
@@ -1426,7 +1418,6 @@ ldap2_fdw_BeginForeignScan(ForeignScanState *node, int eflags)
 	Relation rel;
 	TupleDesc tupdesc;
 	List *param_sortkeys = NIL;
-	List *lparam_sortkeys = NIL;
 #warning remove unused vars or rewrite code
 	/*ForeignTable *table;
 	ForeignServer *server;
@@ -1509,6 +1500,13 @@ ldap2_fdw_BeginForeignScan(ForeignScanState *node, int eflags)
 	// from:     dynamodb_fdw/dynamodb_impl.cpp line 800
 	// LDAP search
 	//rc = ldap_search_ext( ld, option_params->basedn, option_params->scope, filter, attributes_array, 0, serverctrls, clientctrls, NULL, LDAP_NO_LIMIT, &msgid );
+
+	if(fdw_private->ldapConn->serverctrls)
+	{
+		ldap_controls_free(fdw_private->ldapConn->serverctrls);
+		fdw_private->ldapConn->serverctrls = NULL;
+	}
+	
 	
 	if(list_length(param_sortkeys) > 0)
 	{
@@ -1520,23 +1518,27 @@ ldap2_fdw_BeginForeignScan(ForeignScanState *node, int eflags)
 			List *inner_list = lfirst(listitem);
 			Value *val_order_cell = (Value *) list_nth((List*)inner_list, 0);
 			Value *val_order_asc = (Value *) list_nth((List*)inner_list, 1);
-			char *order_cell = strVal(val_order_cell);
-			int order_asc = intVal(val_order_asc);
 			LDAPSortKey *single_sk = (LDAPSortKey*)palloc(sizeof(LDAPSortKey));
-			//single_sk->sk_attrtype = order_cell;
-			single_sk->attributeType = order_cell;
-			//single_sk->sk_matchrule = NULL;
+			single_sk->attributeType = strVal(val_order_cell);
 			single_sk->orderingRule = NULL;
-			//single_sk->sk_reverseorder = !order_asc;
-			single_sk->reverseOrder = !order_asc;
+			single_sk->reverseOrder = !intVal(val_order_asc);
 			sortkeys[sortkey_iterator] = single_sk;
-			elog(INFO, "Adding order by %s %d", order_cell, order_asc);
+			elog(INFO, "Adding order by %s %d", single_sk->attributeType, single_sk->reverseOrder);
 			sortkey_iterator++;
 		}
 		sortkeys[list_length(param_sortkeys)] = NULL;
+		
 		fdw_private->ldapConn->serverctrls = (LDAPControl**)palloc(sizeof(LDAPControl*) + 1);
-		int rc_sort = ldap_create_sort_control(fdw_private->ldapConn->ldap, sortkeys, 0, &(fdw_private->ldapConn->serverctrls)[0]);		
+		int rc_sort = ldap_create_sort_control(fdw_private->ldapConn->ldap, sortkeys, 0, &(fdw_private->ldapConn->serverctrls)[0]);
+		fdw_private->ldapConn->serverctrls[1] = NULL;
+		
+		for(int i = 0; sortkeys[i] != NULL; i++)
+		{
+			pfree(sortkeys[i]);
+		}
+		pfree(sortkeys);
 	}
+	
 	
 	if(fdw_private->ldapConn->options->use_remotefiltering && dn_clauses != NULL)
 	{
@@ -1574,11 +1576,10 @@ ldap2_fdw_BeginForeignScan(ForeignScanState *node, int eflags)
 	
 	elog(INFO, "Size Limit in Search: %d\n", sizelimit);
 	fdw_private->rc = ldap_search_ext( fdw_private->ldapConn->ldap, fdw_private->ldapConn->options->basedn, fdw_private->ldapConn->options->scope, filter, fdw_private->columns, 0, fdw_private->ldapConn->serverctrls, fdw_private->ldapConn->clientctrls, &timeout_struct, sizelimit, &(fdw_private->msgid) );
-	if ( fdw_private->rc != LDAP_SUCCESS ) {
-
+	if ( fdw_private->rc != LDAP_SUCCESS )
+	{
 		elog(INFO, "ldap_search_ext_s: %s\n", ldap_err2string( fdw_private->rc ) );
 	}
-	DEBUGPOINT;
 }
 
 /*
