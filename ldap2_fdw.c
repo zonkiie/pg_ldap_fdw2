@@ -1041,11 +1041,11 @@ ldap2_fdw_GetForeignPlan(PlannerInfo *root,
 		//pprint(scan_clauses);
 		char *ast_str = nodeToString(scan_clauses);
 		clause = (Node *) linitial(scan_clauses);
-		elog(INFO, "Filter-AST als String: %s", ast_str ? ast_str : "NULL/NIL");
+		//elog(INFO, "Filter-AST als String: %s", ast_str ? ast_str : "NULL/NIL");
 		char * filter_i = expr_to_ldap_filter(clause, root, baserel, foreignTableId);
-		elog(INFO, "Filter_i als String: %s", filter_i ? filter_i : "NULL/NIL");
+		//elog(INFO, "Filter_i als String: %s", filter_i ? filter_i : "NULL/NIL");
 		if(filter_i != NULL) filter = pstrdup(filter_i);
-		elog(INFO, "Filter als String: %s", filter ? filter : "NULL/NIL");
+		//elog(INFO, "Filter als String: %s", filter ? filter : "NULL/NIL");
 	}
 	else if(num_clauses > 1)
 	{
@@ -1069,18 +1069,14 @@ ldap2_fdw_GetForeignPlan(PlannerInfo *root,
 			}
 		}
 		appendStringInfoChar(&filter_buf, ')');
-		DEBUGPOINT;
 		if(filter_buf.len > 0 && filter_buf.data != NULL) filter = pstrdup(filter_buf.data);
-		DEBUGPOINT;
-		elog(INFO, "Filter als String: %s", filter ? filter : "NULL/NIL");
+		//elog(INFO, "Filter als String: %s", filter ? filter : "NULL/NIL");
 	}
-	DEBUGPOINT;
 	
 	ListCell *lc;
 
 	foreach(lc, pathkeys)
 	{
-		DEBUGPOINT;
 		PathKey *pathkey = (PathKey *) lfirst(lc);
 		
 		// Über den PathKey kommst du an die EquivalenceClass bzw. den Ausdruck (Expr)
@@ -1097,7 +1093,7 @@ ldap2_fdw_GetForeignPlan(PlannerInfo *root,
 		{
 			EquivalenceMember *em = (EquivalenceMember *) lfirst(lc_em);
 			List *single_sortkeys = NIL;
-			elog(INFO, "em->em_relids: %d, baserel->relids: %d\n", em->em_relids, baserel->relids);
+			//elog(INFO, "em->em_relids: %d, baserel->relids: %d\n", em->em_relids, baserel->relids);
 			// Prüfen, ob der Member zu unserer RelOptInfo (baserel) gehört
 			//if (bms_is_member(em->em_relids, baserel->relids))
 			if (bms_is_subset(em->em_relids, baserel->relids))
@@ -1105,14 +1101,14 @@ ldap2_fdw_GetForeignPlan(PlannerInfo *root,
 				Node *expr = (Node*)em->em_expr;
 				char *ast_str = nodeToString(expr);
 				
-				elog(INFO, "Sort-AST als String: %s", ast_str ? ast_str : "NULL/NIL");
+				//elog(INFO, "Sort-AST als String: %s", ast_str ? ast_str : "NULL/NIL");
 				while (expr && IsA(expr, RelabelType))
 				{
 					expr = (Node *) ((RelabelType *) expr)->arg;
 				}
 				
 				ast_str = nodeToString(expr);
-				elog(INFO, "Sort-AST als String: %s, foreignTableId: %d", ast_str ? ast_str : "NULL/NIL", foreignTableId);
+				//elog(INFO, "Sort-AST als String: %s, foreignTableId: %d", ast_str ? ast_str : "NULL/NIL", foreignTableId);
 				
 				// Jetzt prüfen, ob der Ausdruck eine Tabellenspalte (Var) ist
 				if (IsA(expr, Var))
@@ -1130,12 +1126,12 @@ ldap2_fdw_GetForeignPlan(PlannerInfo *root,
 					//   BTGreaterStrategyNumber (>) -> DESC
 					bool is_ascending = (pathkey->pk_strategy == BTLessStrategyNumber);
 					
-					elog(INFO, "sort colname: %s, asc: %d", colname, is_ascending);
+					//elog(INFO, "sort colname: %s, asc: %d", colname, is_ascending);
 					// TODO: colname und is_ascending für deine LDAP-Sortierung (Control) speichern!
 					single_sortkeys = make_sort_key(colname, is_ascending);
-					elog(INFO, "List Length single_sortkeys: %d", list_length(single_sortkeys));
+					//elog(INFO, "List Length single_sortkeys: %d", list_length(single_sortkeys));
 					sortkeys = lappend(sortkeys, single_sortkeys);
-					elog(INFO, "List Length sortkeys: %d", list_length(sortkeys));
+					//elog(INFO, "List Length sortkeys: %d", list_length(sortkeys));
 				}
 			}
 			if (IsA(em->em_expr, Var))
@@ -1149,7 +1145,7 @@ ldap2_fdw_GetForeignPlan(PlannerInfo *root,
 				}
 				AttrNumber attnum = var->varattno;
 				char *attr_name = get_attname(foreignTableId, attnum, false);
-				elog(INFO, "sort attr: %s", attr_name);
+				//elog(INFO, "sort attr: %s", attr_name);
 			}
 		}
 
@@ -1516,12 +1512,14 @@ ldap2_fdw_BeginForeignScan(ForeignScanState *node, int eflags)
 		foreach(listitem, param_sortkeys)
 		{
 			List *inner_list = lfirst(listitem);
-			Value *val_order_cell = (Value *) list_nth((List*)inner_list, 0);
-			Value *val_order_asc = (Value *) list_nth((List*)inner_list, 1);
+			//Value *val_order_cell = (Value *) list_nth((List*)inner_list, 0);
+			//Value *val_order_asc = (Value *) list_nth((List*)inner_list, 1);
 			LDAPSortKey *single_sk = (LDAPSortKey*)palloc(sizeof(LDAPSortKey));
-			single_sk->attributeType = strVal(val_order_cell);
+			//single_sk->attributeType = strVal(val_order_cell);
+			single_sk->attributeType = strVal(list_nth((List*)inner_list, 0));
 			single_sk->orderingRule = NULL;
-			single_sk->reverseOrder = !intVal(val_order_asc);
+			//single_sk->reverseOrder = !intVal(val_order_asc);
+			single_sk->reverseOrder = !intVal(list_nth((List*)inner_list, 1));
 			sortkeys[sortkey_iterator] = single_sk;
 			elog(INFO, "Adding order by %s %d", single_sk->attributeType, single_sk->reverseOrder);
 			sortkey_iterator++;
