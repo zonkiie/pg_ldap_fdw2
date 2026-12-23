@@ -1246,7 +1246,7 @@ ldap2_fdw_GetForeignPlan(PlannerInfo *root,
 	//fdw_private_list = list_make1(makeString(dn_clauses));
 	fdw_private_list = list_make5(makeString(dn_clauses), makeInteger(has_limit), makeInteger(has_offset), makeInteger(limit_count), makeInteger(limit_offset));
 	fdw_private_list = lappend(fdw_private_list, sortkeys);
-	fdw_private_list = lappend(fdw_private_list, filter);
+	fdw_private_list = lappend(fdw_private_list, makeString(filter));
 	
 	DEBUGPOINT;
 	
@@ -1542,13 +1542,16 @@ ldap2_fdw_BeginForeignScan(ForeignScanState *node, int eflags)
 		pfree(sortkeys);
 	}
 	
-	/*if(fdw_private->ldapConn->options->use_remotefiltering && submitted_filter != NULL)
+	// Here we use either the submitted filter, default filters or dn filter
+	// dn filter will be removed in the future
+	if(fdw_private->ldapConn->options->use_remotefiltering && submitted_filter != NULL)
 	{
 		DEBUGPOINT;
 		filter = submitted_filter;
+		elog(INFO, "Submitted filter: %s", (submitted_filter==NULL?NULL:submitted_filter));
 	}
 	
-	else*/
+	else
 	if(fdw_private->ldapConn->options->use_remotefiltering && dn_clauses != NULL)
 	{
 	
@@ -1568,7 +1571,9 @@ ldap2_fdw_BeginForeignScan(ForeignScanState *node, int eflags)
 		else filter = fdw_private->ldapConn->options->filter;
 	}
 	else filter = fdw_private->ldapConn->options->filter;
-	elog(INFO, "Applying filters: %s", filter);
+	DEBUGPOINT;
+	elog(INFO, "Applying filters: %s", (filter==NULL?NULL:filter));
+	DEBUGPOINT;
 	
 	//fdw_private->rc = ldap_search_ext( fdw_private->ldapConn->ldap, fdw_private->ldapConn->options->basedn, fdw_private->ldapConn->options->scope, fdw_private->ldapConn->options->filter, fdw_private->columns, 0, fdw_private->ldapConn->serverctrls, fdw_private->ldapConn->clientctrls, &timeout_struct, LDAP_NO_LIMIT, &(fdw_private->msgid) );
 	
@@ -1689,7 +1694,7 @@ ldap2_fdw_IterateForeignScan(ForeignScanState *node)
 				// Hinweis: Die Funktion sucht automatisch nach der OID "1.2.840.113556.1.4.474"
 				rc = ldap_parse_sortresponse_control(
 					fdw_private->ldapConn->ldap,
-					returned_serverctrls,
+					(*returned_serverctrls),
 					&sort_result,
 					&failed_attr
 				);
