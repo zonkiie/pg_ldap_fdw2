@@ -227,6 +227,8 @@ enum FdwPathPrivateIndex
 	FdwPathPrivateLimitValue,
 	/* offset value */
 	FdwPathPrivateOffsetValue,
+	/* DN Value */
+	FdwPathPrivateDnValue,
 	/* sort keys */
 	FdwPathPrivateSortKeys,
 	/* filter */
@@ -1239,12 +1241,13 @@ ldap2_fdw_GetForeignPlan(PlannerInfo *root,
 	
 	//dn_clauses = ldap2_fdw_extract_dn(root, foreignTableId, scan_clauses);
 		DEBUGPOINT;
-		dn_clauses = ldap2_fdw_extract_dn_value(root, foreignTableId, scan_clauses); // Hier crash bei offset angabe
+		//dn_clauses = ldap2_fdw_extract_dn_value(root, foreignTableId, scan_clauses); // Hier crash bei offset angabe
 		elog(INFO, "DN Clause: %s", dn_clauses);
 		DEBUGPOINT;
 	}
 	//fdw_private_list = list_make1(makeString(dn_clauses));
-	fdw_private_list = list_make5(makeString(dn_clauses), makeInteger(has_limit), makeInteger(has_offset), makeInteger(limit_count), makeInteger(limit_offset));
+	fdw_private_list = list_make4(makeInteger(has_limit), makeInteger(has_offset), makeInteger(limit_count), makeInteger(limit_offset));
+	fdw_private_list = lappend(fdw_private_list, makeString(dn_clauses));
 	fdw_private_list = lappend(fdw_private_list, sortkeys);
 	fdw_private_list = lappend(fdw_private_list, makeString(filter));
 	
@@ -1434,13 +1437,13 @@ ldap2_fdw_BeginForeignScan(ForeignScanState *node, int eflags)
 	int attnum;
 	
 	List	   *fdw_private_list = fsplan->fdw_private;
-	if (list_length(fdw_private_list) > 0) dn_clauses = strVal(list_nth(fsplan->fdw_private, 0));
-	if (list_length(fdw_private_list) > 1) has_limit = intVal(list_nth(fsplan->fdw_private, FdwPathPrivateHasLimit + 1));
-	if (list_length(fdw_private_list) > 2) has_offset = intVal(list_nth(fsplan->fdw_private, FdwPathPrivateHasOffset + 1));
-	if (list_length(fdw_private_list) > 3) limit_count = intVal(list_nth(fsplan->fdw_private, FdwPathPrivateLimitValue + 1));
-	if (list_length(fdw_private_list) > 4) limit_offset = intVal(list_nth(fsplan->fdw_private, FdwPathPrivateOffsetValue + 1));
-	if (list_length(fdw_private_list) > 5) param_sortkeys = (List*)list_nth(fsplan->fdw_private, FdwPathPrivateSortKeys + 1);
-	if (list_length(fdw_private_list) > 5) submitted_filter = strVal(list_nth(fsplan->fdw_private, FdwPathPrivateFilter + 1));
+	if (list_length(fdw_private_list) > FdwPathPrivateHasLimit) has_limit = intVal(list_nth(fsplan->fdw_private, FdwPathPrivateHasLimit));
+	if (list_length(fdw_private_list) > FdwPathPrivateHasOffset) has_offset = intVal(list_nth(fsplan->fdw_private, FdwPathPrivateHasOffset));
+	if (list_length(fdw_private_list) > FdwPathPrivateLimitValue) limit_count = intVal(list_nth(fsplan->fdw_private, FdwPathPrivateLimitValue));
+	if (list_length(fdw_private_list) > FdwPathPrivateOffsetValue) limit_offset = intVal(list_nth(fsplan->fdw_private, FdwPathPrivateOffsetValue));
+	if (list_length(fdw_private_list) > FdwPathPrivateDnValue) dn_clauses = strVal(list_nth(fsplan->fdw_private, FdwPathPrivateDnValue));
+	if (list_length(fdw_private_list) > FdwPathPrivateSortKeys) param_sortkeys = (List*)list_nth(fsplan->fdw_private, FdwPathPrivateSortKeys);
+	if (list_length(fdw_private_list) > FdwPathPrivateFilter) submitted_filter = strVal(list_nth(fsplan->fdw_private, FdwPathPrivateFilter));
 	
 	elog(INFO, "List Length fsplan->fdw_private: %d", list_length(fdw_private_list));
 	elog(INFO, "List Length param_sortkeys: %d", list_length(param_sortkeys));
