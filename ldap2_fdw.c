@@ -227,8 +227,6 @@ enum FdwPathPrivateIndex
 	FdwPathPrivateLimitValue,
 	/* offset value */
 	FdwPathPrivateOffsetValue,
-	/* DN Value */
-	FdwPathPrivateDnValue,
 	/* sort keys */
 	FdwPathPrivateSortKeys,
 	/* filter */
@@ -1020,7 +1018,6 @@ ldap2_fdw_GetForeignPlan(PlannerInfo *root,
 	//List 		*pathkeys = best_path->path.pathkeys;
 	List		*pathkeys = root->query_pathkeys;
 	
-	char		*dn_clauses = NULL;
 	StringInfoData sql_buf;
 	bool		has_final_sort = false;
 	bool		has_limit = false;
@@ -1034,7 +1031,6 @@ ldap2_fdw_GetForeignPlan(PlannerInfo *root,
 	
     initStringInfo(&sql_buf);
 	fdw_private = (LdapFdwPlanState *) baserel->fdw_private;
-	DEBUGPOINT;
 	
 	int num_clauses = list_length(scan_clauses);
 	
@@ -1074,7 +1070,6 @@ ldap2_fdw_GetForeignPlan(PlannerInfo *root,
 		appendStringInfoChar(&filter_buf, ')');
 		if(filter_buf.len > 0 && filter_buf.data != NULL) filter = pstrdup(filter_buf.data);
 	}
-	elog(INFO, "Filter als String: %s", filter ? filter : "NULL/NIL");
 	
 	ListCell *lc;
 
@@ -1203,9 +1198,6 @@ ldap2_fdw_GetForeignPlan(PlannerInfo *root,
 		}
 	}
 	
-	elog(INFO, "baserel->fdw_private length: %d", list_length(baserel->fdw_private));
-	elog(INFO, "best_path->fdw_private length: %d", list_length(best_path->fdw_private));
-	
 	if (best_path->fdw_private)
 	{
 		//has_final_sort = intVal(list_nth(best_path->fdw_private, FdwPathPrivateHasFinalSort));
@@ -1216,42 +1208,17 @@ ldap2_fdw_GetForeignPlan(PlannerInfo *root,
 	}
 	else
 	{
-		elog(INFO, "no fdw private list in best_path->fdw_private!");
+		//elog(INFO, "no fdw private list in best_path->fdw_private!");
 	}
-	
-	elog(INFO, "has_final_sort: %d, has_limit: %d, has_offset: %d, limit_count: %d, limit_offset: %d", has_final_sort, has_limit, has_offset, limit_count, limit_offset);
 	
 	//LdapFdwPlanState *fdw_private = (LdapFdwPlanState *) palloc(sizeof(LdapFdwPlanState));
 	
 	//if(fdw_private == NULL) elog(ERROR, "fdw_private is NULL! Line: %d", __LINE__);
 	
-	/* Fetch options */
-	//fdw_private->ldapConn = create_LdapFdwConn();
-	//GetOptionStructr(fdw_private->ldapConn->options, foreignTableId);
-	////initLdapWithOptions(fdw_private->ldapConn);
-	//initLdapConnectionStruct(fdw_private->ldapConn);
-	
-	if(fdw_private->ldapConn->options->use_remotefiltering)
-	{
-	//baserel->fdw_private = (void*)fdw_private;
-	//ldap2_fdw_log_nodeTags();
-	// call ldap2_fdw_extract_dn(List *scan_clauses) here
-	
-	// Working on ldap filtering
-	
-	//dn_clauses = ldap2_fdw_extract_dn(root, foreignTableId, scan_clauses);
-		DEBUGPOINT;
-		//dn_clauses = ldap2_fdw_extract_dn_value(root, foreignTableId, scan_clauses); // Hier crash bei offset angabe
-		elog(INFO, "DN Clause: %s", dn_clauses);
-		DEBUGPOINT;
-	}
 	//fdw_private_list = list_make1(makeString(dn_clauses));
 	fdw_private_list = list_make4(makeInteger(has_limit), makeInteger(has_offset), makeInteger(limit_count), makeInteger(limit_offset));
-	fdw_private_list = lappend(fdw_private_list, makeString(dn_clauses));
 	fdw_private_list = lappend(fdw_private_list, sortkeys);
 	fdw_private_list = lappend(fdw_private_list, makeString(filter));
-	
-	DEBUGPOINT;
 	
 	/*
 	 * From MongoDB FDW
@@ -1286,8 +1253,6 @@ ldap2_fdw_GetForeignPlan(PlannerInfo *root,
 */
 	}
 	
-	DEBUGPOINT;
-	
 	if(scan_clauses == NULL)
 	{
 		//DEBUGPOINT;
@@ -1296,8 +1261,6 @@ ldap2_fdw_GetForeignPlan(PlannerInfo *root,
 	{
 		//DEBUGPOINT;
 	}
-	
-	DEBUGPOINT;
 	
 	//ereport(INFO, errmsg_internal("%s ereport Line %d : List length: %d\n", __FUNCTION__, __LINE__, list_length(scan_clauses)));
 	
@@ -1424,32 +1387,32 @@ ldap2_fdw_BeginForeignScan(ForeignScanState *node, int eflags)
 	/*ForeignTable *table;
 	ForeignServer *server;
 	UserMapping *user;*/
-	char * dn_clauses = NULL;
 	char * filter = NULL;
-	char * submitted_filter = NULL;
 	bool has_final_sort = false;
 	bool has_limit = false;
 	bool has_offset = false;
 	int limit_count = -1;
 	int limit_offset = -1;
 	int sizelimit = LDAP_NO_LIMIT;
+	LDAPControl *vlv_ctrl = NULL;
+	LDAPControl *page_ctrl = NULL;
+	LDAPVLVInfo vlvInfo;
 	
 	int attnum;
 	
-	List	   *fdw_private_list = fsplan->fdw_private;
+	List *fdw_private_list = fsplan->fdw_private;
 	if (list_length(fdw_private_list) > FdwPathPrivateHasLimit) has_limit = intVal(list_nth(fsplan->fdw_private, FdwPathPrivateHasLimit));
 	if (list_length(fdw_private_list) > FdwPathPrivateHasOffset) has_offset = intVal(list_nth(fsplan->fdw_private, FdwPathPrivateHasOffset));
 	if (list_length(fdw_private_list) > FdwPathPrivateLimitValue) limit_count = intVal(list_nth(fsplan->fdw_private, FdwPathPrivateLimitValue));
 	if (list_length(fdw_private_list) > FdwPathPrivateOffsetValue) limit_offset = intVal(list_nth(fsplan->fdw_private, FdwPathPrivateOffsetValue));
-	if (list_length(fdw_private_list) > FdwPathPrivateDnValue) dn_clauses = strVal(list_nth(fsplan->fdw_private, FdwPathPrivateDnValue));
 	if (list_length(fdw_private_list) > FdwPathPrivateSortKeys) param_sortkeys = (List*)list_nth(fsplan->fdw_private, FdwPathPrivateSortKeys);
-	if (list_length(fdw_private_list) > FdwPathPrivateFilter) submitted_filter = strVal(list_nth(fsplan->fdw_private, FdwPathPrivateFilter));
+	if (list_length(fdw_private_list) > FdwPathPrivateFilter) filter = strVal(list_nth(fsplan->fdw_private, FdwPathPrivateFilter));
 	
-	elog(INFO, "List Length fsplan->fdw_private: %d", list_length(fdw_private_list));
-	elog(INFO, "List Length param_sortkeys: %d", list_length(param_sortkeys));
+	//elog(INFO, "List Length param_sortkeys: %d", list_length(param_sortkeys));
 	
-	if(fdw_private == NULL) elog(ERROR, "fdw_private is NULL! Line: %d", __LINE__);
+	//if(fdw_private == NULL) elog(ERROR, "fdw_private is NULL! Line: %d", __LINE__);
 	
+	memset(&vlvInfo, 0, sizeof(vlvInfo));
 	
 	//fdw_private = (LdapFdwPlanState *) palloc0(sizeof(LdapFdwPlanState));
 	fdw_private->ldapConn = create_LdapFdwConn();
@@ -1511,7 +1474,6 @@ ldap2_fdw_BeginForeignScan(ForeignScanState *node, int eflags)
 		fdw_private->ldapConn->serverctrls = NULL;
 	}
 	
-	
 	if(list_length(param_sortkeys) > 0)
 	{
 		LDAPSortKey **sortkeys = (LDAPSortKey**)palloc(sizeof(LDAPSortKey*) * list_length(param_sortkeys) + 1);
@@ -1534,9 +1496,10 @@ ldap2_fdw_BeginForeignScan(ForeignScanState *node, int eflags)
 		}
 		sortkeys[list_length(param_sortkeys)] = NULL;
 		
-		fdw_private->ldapConn->serverctrls = (LDAPControl**)palloc(sizeof(LDAPControl*) + 1);
+		fdw_private->ldapConn->serverctrls = (LDAPControl**)palloc(sizeof(LDAPControl*) + 2);
 		int rc_sort = ldap_create_sort_control(fdw_private->ldapConn->ldap, sortkeys, 0, &(fdw_private->ldapConn->serverctrls)[0]);
 		fdw_private->ldapConn->serverctrls[1] = NULL;
+		fdw_private->ldapConn->serverctrls[2] = NULL;
 		
 		for(int i = 0; sortkeys[i] != NULL; i++)
 		{
@@ -1547,36 +1510,10 @@ ldap2_fdw_BeginForeignScan(ForeignScanState *node, int eflags)
 	
 	// Here we use either the submitted filter, default filters or dn filter
 	// dn filter will be removed in the future
-	if(fdw_private->ldapConn->options->use_remotefiltering && submitted_filter != NULL)
-	{
-		DEBUGPOINT;
-		filter = submitted_filter;
-		elog(INFO, "Submitted filter: %s", (submitted_filter==NULL?NULL:submitted_filter));
-	}
-	
-	else
-	if(fdw_private->ldapConn->options->use_remotefiltering && dn_clauses != NULL)
-	{
-	
-		//elog(INFO, "Use remote Filtering. Remote DN Clauses: %s", dn_clauses);
-	
-	/* defined filter has always priority */
-	//if(dn_clauses != NULL && fdw_private->ldapConn->options->filter == NULL) filter = dn_clauses;
-	//else if(fdw_private->ldapConn->options->filter != NULL) filter = fdw_private->ldapConn->options->filter;
-	//else filter = fdw_private->ldapConn->options->filter;
-		//filter = dn_clauses;
-		//elog(INFO, "dn clauses: %s", dn_clauses);
-		char* filter2 = ldap_dn2filter(dn_clauses);
-		if(filter2 != NULL) {
-			filter = pstrdup(filter2);
-			free(filter2);
-		}
-		else filter = fdw_private->ldapConn->options->filter;
-	}
-	else filter = fdw_private->ldapConn->options->filter;
-	DEBUGPOINT;
-	elog(INFO, "Applying filters: %s", (filter==NULL?NULL:filter));
-	DEBUGPOINT;
+	if(!fdw_private->ldapConn->options->use_remotefiltering || filter == NULL)
+		filter = fdw_private->ldapConn->options->filter;
+	elog(INFO, "Applying filters: %s", filter);
+	//DEBUGPOINT;
 	
 	//fdw_private->rc = ldap_search_ext( fdw_private->ldapConn->ldap, fdw_private->ldapConn->options->basedn, fdw_private->ldapConn->options->scope, fdw_private->ldapConn->options->filter, fdw_private->columns, 0, fdw_private->ldapConn->serverctrls, fdw_private->ldapConn->clientctrls, &timeout_struct, LDAP_NO_LIMIT, &(fdw_private->msgid) );
 	
@@ -1591,12 +1528,43 @@ ldap2_fdw_BeginForeignScan(ForeignScanState *node, int eflags)
 		sizelimit = limit_count;
 	}
 	
-	elog(INFO, "Size Limit in Search: %d\n", sizelimit);
+	// TODO: Implement Paging
+	if(has_offset)
+	{
+		/*vlvInfo.ldvlv_version = 1; // Meist 1
+		vlvInfo.ldvlv_before_count = 0;
+		vlvInfo.ldvlv_offset = limit_offset;       // Gewünschtes Offset (z.B. ab Eintrag 50)
+		if(has_limit)
+		{
+			vlvInfo.ldvlv_after_count = limit_count;   // Z. B. 10 Einträge pro Seite (0 + 9 + 1)
+			vlvInfo.ldvlv_count = limit_count;         // Beim ersten Mal 0, danach Server-Wert
+		}
+		vlvInfo.ldvlv_attrvalue = NULL;
+		fdw_private->rc = ldap_create_vlv_control(fdw_private->ldapConn->ldap, &vlvInfo, &vlv_ctrl);
+		if (fdw_private->rc != LDAP_SUCCESS) {
+			elog(INFO, "Fehler beim Erstellen des VLV-Controls: %s\n", ldap_err2string(fdw_private->rc));
+			//ldap_control_free(sort_ctrl);
+			//return rc;
+		}
+		fdw_private->ldapConn->serverctrls[1] = vlv_ctrl;*/
+		
+		
+		/*if(has_limit)
+		{
+			rc = ldap_create_page_control(fdw_private->ldapConn->ldap, limit_count, fdw_private->cookie, is_critical, &page_ctrl);
+			fdw_private->ldapConn->serverctrls[1] = page_ctrl;
+		}*/
+	}
+
+	
+	
+	//elog(INFO, "Size Limit in Search: %d\n", sizelimit);
 	fdw_private->rc = ldap_search_ext( fdw_private->ldapConn->ldap, fdw_private->ldapConn->options->basedn, fdw_private->ldapConn->options->scope, filter, fdw_private->columns, 0, fdw_private->ldapConn->serverctrls, fdw_private->ldapConn->clientctrls, &timeout_struct, sizelimit, &(fdw_private->msgid) );
 	if ( fdw_private->rc != LDAP_SUCCESS )
 	{
 		elog(INFO, "ldap_search_ext_s: %s\n", ldap_err2string( fdw_private->rc ) );
 	}
+	ldap_control_free(page_ctrl);
 }
 
 /*
@@ -1669,7 +1637,7 @@ ldap2_fdw_IterateForeignScan(ForeignScanState *node)
 			char *matched = NULL;
 			char *errmsg = NULL;
 			char **referrals = NULL;
-			elog(INFO, "\n\nLDAP_RES_SEARCH_RESULT\n\n");
+			//elog(INFO, "\n\nLDAP_RES_SEARCH_RESULT\n\n");
 			rc = ldap_parse_result(
 				fdw_private->ldapConn->ldap,
 				fdw_private->ldap_message_result,
@@ -1686,7 +1654,7 @@ ldap2_fdw_IterateForeignScan(ForeignScanState *node)
 			}
 			if (rc == LDAP_SUCCESS)
 			{
-				elog(INFO, "LDAP SUCCESS");
+				//elog(INFO, "LDAP SUCCESS");
 			}
 			
 			if (returned_serverctrls != NULL) {
@@ -2883,7 +2851,7 @@ ldap2_fdw_GetForeignUpperPaths(PlannerInfo *root, UpperRelationKind stage,
 	LdapFdwPlanState *fpinfo;
 	Query	   *parse = root->parse;
 	
-	elog(INFO, "Function: %s", __FUNCTION__);
+	//elog(INFO, "Function: %s", __FUNCTION__);
 	
 	
 	if (!input_rel->fdw_private)
@@ -2899,13 +2867,13 @@ ldap2_fdw_GetForeignUpperPaths(PlannerInfo *root, UpperRelationKind stage,
 		!((LdapFdwPlanState *) input_rel->fdw_private)->pushdown_safe)
 		return;
 
-	elog(INFO, "Function: %s, Line: %d", __FUNCTION__, __LINE__);
+	//elog(INFO, "Function: %s, Line: %d", __FUNCTION__, __LINE__);
 
 	/* Ignore stages we don't support; and skip any duplicate calls. */
 	if ((stage != UPPERREL_FINAL) || output_rel->fdw_private)
 		return;
 	
-	elog(INFO, "Function: %s, Line: %d", __FUNCTION__, __LINE__);
+	//elog(INFO, "Function: %s, Line: %d", __FUNCTION__, __LINE__);
 
 	fpinfo = (LdapFdwPlanState *) palloc0(sizeof(LdapFdwPlanState));
 	fpinfo->pushdown_safe = false;
@@ -2957,9 +2925,9 @@ ldap2_fdw_add_foreign_final_paths(PlannerInfo *root, RelOptInfo *input_rel,
 
 	fpinfo->outerrel = input_rel;
 	
-	elog(INFO, "Has_Limit old Value: %d", fpinfo->has_limit);
-	elog(INFO, "Has_Offset old Value: %d", fpinfo->has_offset);
-	elog(INFO, "Rows: %d, ntuples: %d", fpinfo->row, fpinfo->ntuples);
+	//elog(INFO, "Has_Limit old Value: %d", fpinfo->has_limit);
+	//elog(INFO, "Has_Offset old Value: %d", fpinfo->has_offset);
+	//elog(INFO, "Rows: %d, ntuples: %d", fpinfo->row, fpinfo->ntuples);
 	
 	// from postgresql source
 	
@@ -3000,7 +2968,7 @@ ldap2_fdw_add_foreign_final_paths(PlannerInfo *root, RelOptInfo *input_rel,
 	
 	if (parse->limitCount)
 	{
-		elog(INFO, "Line %d: Limit found!", __LINE__);
+		//elog(INFO, "Line %d: Limit found!", __LINE__);
 		fpinfo->limit_count = -1;
 		limit_count = -1;
 		if (IsA(parse->limitCount, Const)) {
@@ -3008,7 +2976,7 @@ ldap2_fdw_add_foreign_final_paths(PlannerInfo *root, RelOptInfo *input_rel,
 
 			// Check if the value is not NULL and it is of integer type
 			if ((constNode->consttype == INT2OID || constNode->consttype == INT4OID || constNode->consttype == INT8OID) && !constNode->constisnull) {
-				elog(INFO, "Line %d", __LINE__);
+				//elog(INFO, "Line %d", __LINE__);
 				fpinfo->has_limit = true;
 				has_limit = true;
 				// Extract the integer value
@@ -3016,12 +2984,12 @@ ldap2_fdw_add_foreign_final_paths(PlannerInfo *root, RelOptInfo *input_rel,
 				limit_count = DatumGetInt32(constNode->constvalue);
 			}
 		}
-		elog(INFO, "Limit Value: %d", fpinfo->limit_count);
+		//elog(INFO, "Limit Value: %d", fpinfo->limit_count);
 	}
 	
 	if (parse->limitOffset)
 	{
-		elog(INFO, "Line %d: Offset found!", __LINE__);
+		//elog(INFO, "Line %d: Offset found!", __LINE__);
 		fpinfo->limit_offset = -1;
 		limit_offset = -1;
 		if (IsA(parse->limitOffset, Const)) {
@@ -3029,7 +2997,7 @@ ldap2_fdw_add_foreign_final_paths(PlannerInfo *root, RelOptInfo *input_rel,
 
 			// Check if the value is not NULL and it is of integer type
 			if ((constNode->consttype == INT2OID || constNode->consttype == INT4OID || constNode->consttype == INT8OID) && !constNode->constisnull) {
-				elog(INFO, "Line %d", __LINE__);
+				//elog(INFO, "Line %d", __LINE__);
 				fpinfo->has_offset = true;
 				has_offset = true;
 				// Extract the integer value
@@ -3037,7 +3005,7 @@ ldap2_fdw_add_foreign_final_paths(PlannerInfo *root, RelOptInfo *input_rel,
 				limit_offset = DatumGetInt32(constNode->constvalue);
 			}
 		}
-		elog(INFO, "Offset Value: %d", fpinfo->limit_offset);
+		//elog(INFO, "Offset Value: %d", fpinfo->limit_offset);
 	}
 	
 	//}
@@ -3059,7 +3027,7 @@ ldap2_fdw_add_foreign_final_paths(PlannerInfo *root, RelOptInfo *input_rel,
 	//fdw_private = list_make4(makeInteger(fpinfo->has_limit), makeInteger(fpinfo->has_offset), makeInteger(fpinfo->limit_count), makeInteger(fpinfo->limit_offset));
 	fdw_private = list_make4(makeInteger(has_limit), makeInteger(has_offset), makeInteger(limit_count), makeInteger(limit_offset));
 	
-	elog(INFO, "List Length fdw_private in %s: %d", __FUNCTION__, list_length(fdw_private));
+	//elog(INFO, "List Length fdw_private in %s: %d", __FUNCTION__, list_length(fdw_private));
 
 	/*
 	 * Create foreign final path; this gets rid of a no-longer-needed outer

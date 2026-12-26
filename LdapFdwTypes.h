@@ -97,6 +97,7 @@ typedef struct LdapFdwPlanState
 	LDAPMessage   *ldap_message_result;
 	LDAPMessage	  *msg;
 	LdapFdwConn  *ldapConn;
+	struct berval	*cookie
 	//LDAP		*ldap;
 } LdapFdwPlanState;
 
