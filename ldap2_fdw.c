@@ -1025,7 +1025,6 @@ ldap2_fdw_GetForeignPlan(PlannerInfo *root,
 	int			limit_count = -1;
 	int			limit_offset = -1;
 	StringInfoData filter_buf;
-	Node *clause = NULL;
 	char *filter = NULL;
     initStringInfo(&filter_buf);
 	
@@ -1040,7 +1039,7 @@ ldap2_fdw_GetForeignPlan(PlannerInfo *root,
 		//pprint(baserel->baserestrictinfo);
 		//pprint(scan_clauses);
 		char *ast_str = nodeToString(scan_clauses);
-		clause = (Node *) linitial(scan_clauses);
+		Node *clause = (Node *) linitial(scan_clauses);
 		//elog(INFO, "Filter-AST als String: %s", ast_str ? ast_str : "NULL/NIL");
 		char * filter_i = expr_to_ldap_filter(clause, root, baserel, foreignTableId);
 		//elog(INFO, "Filter_i als String: %s", filter_i ? filter_i : "NULL/NIL");
