@@ -57,27 +57,32 @@ expr_to_ldap_filter(Node *node, PlannerInfo *root, RelOptInfo *baserel, Oid fore
 	/* Handle OpExpr (z.B. =, >=, <=, &&) */
 	if (IsA(node, OpExpr))
 	{
+		Node *left = NULL;
+		Node *right = NULL;
+		Var *var = NULL;
+		
 		OpExpr *opexpr = (OpExpr *) node;
 		
 		/* Wir erwarten genau 2 Argumente (Links Op Rechts) */
 		if (list_length(opexpr->args) != 2)
 			return NULL;
 
-		Node *left = (Node *) linitial(opexpr->args);
-		Node *right = (Node *) lsecond(opexpr->args);
+		left = (Node *) linitial(opexpr->args);
+		right = (Node *) lsecond(opexpr->args);
 
-		Var *var = get_base_var(left);
+		var = get_base_var(left);
 		
 		/* Fall 1: Gleichheit (=) oder Array-Overlap (&&) mit Spalte links und Konstante rechts */
 		if (var && IsA(right, Const))
 		{
+			Const *cnt = NULL;
 			AttrNumber attnum = var->varattno;
 			char *attr_name = get_attname(foreigntableid, attnum, false);
 			
 			if (!attr_name)
 				return NULL;
 
-			Const *cnt = (Const *) right;
+			cnt = (Const *) right;
 			if (!cnt->constisnull)
 			{
 				/* Prüfen, ob es sich um einen Array-Typ handelt */
@@ -86,7 +91,7 @@ expr_to_ldap_filter(Node *node, PlannerInfo *root, RelOptInfo *baserel, Oid fore
 				if (OidIsValid(element_type))
 				{
 					/* --- ARRAY-BEHANDLUNG --- */
-					ArrayType *arrayval = DatumGetArrayTypeP(cnt->constvalue);
+					StringInfoData or_buf;
 					Datum *elems;
 					bool *nulls;
 					int nelems;
@@ -95,6 +100,7 @@ expr_to_ldap_filter(Node *node, PlannerInfo *root, RelOptInfo *baserel, Oid fore
 					char elmalign;
 					Oid typoutput;
 					bool typisvarlena;
+					ArrayType *arrayval = DatumGetArrayTypeP(cnt->constvalue);
 
 					/* Metadaten des Elementtyps ermitteln */
 					get_typlenbyvalalign(element_type, &elmlen, &elmbyval, &elmalign);
@@ -109,43 +115,47 @@ expr_to_ldap_filter(Node *node, PlannerInfo *root, RelOptInfo *baserel, Oid fore
 
 					if (nelems == 1)
 					{
-						if (nulls[0])
-							return NULL;
-						char *val_str = OidOutputFunctionCall(typoutput, elems[0]);
-						char *retval = NULL;
-						struct berval out_val;
-						struct berval in_val;
-						in_val.bv_val = val_str;
-						in_val.bv_len = strlen(val_str);
-						if (ldap_bv2escaped_filter_value(&in_val, &out_val) == 0) {
-							
-							retval = psprintf("(%s=%s)", attr_name, out_val.bv_val);
-							ldap_memfree(out_val.bv_val);
+						if (nulls[0]) return NULL;
+						else
+						{
+							char *val_str = OidOutputFunctionCall(typoutput, elems[0]);
+							char *retval = NULL;
+							struct berval out_val;
+							struct berval in_val;
+							in_val.bv_val = val_str;
+							in_val.bv_len = strlen(val_str);
+							if (ldap_bv2escaped_filter_value(&in_val, &out_val) == 0) {
+								
+								retval = psprintf("(%s=%s)", attr_name, out_val.bv_val);
+								ldap_memfree(out_val.bv_val);
+							}
+							//return psprintf("(%s=%s)", attr_name, val_str);
+							return retval;
 						}
-						//return psprintf("(%s=%s)", attr_name, val_str);
-						return retval;
 					}
 
+					
 					/* Mehrere Elemente -> Als LDAP-OR verknüpfen: (|(attr=val1)(attr=val2)) */
-					StringInfoData or_buf;
 					initStringInfo(&or_buf);
 					appendStringInfo(&or_buf, "(|");
 
 					for (int i = 0; i < nelems; i++)
 					{
-						if (nulls[i])
-							continue;
-						char *val_str = OidOutputFunctionCall(typoutput, elems[i]);
-						
-						struct berval out_val;
-						struct berval in_val;
-						in_val.bv_val = val_str;
-						in_val.bv_len = strlen(val_str);
-
-						if (ldap_bv2escaped_filter_value(&in_val, &out_val) == 0) {
+						if (nulls[i]) continue;
+						else
+						{
+							char *val_str = OidOutputFunctionCall(typoutput, elems[i]);
 							
-							appendStringInfo(&or_buf, "(%s=%s)", attr_name, out_val.bv_val);
-							ldap_memfree(out_val.bv_val);
+							struct berval out_val;
+							struct berval in_val;
+							in_val.bv_val = val_str;
+							in_val.bv_len = strlen(val_str);
+
+							if (ldap_bv2escaped_filter_value(&in_val, &out_val) == 0) {
+								
+								appendStringInfo(&or_buf, "(%s=%s)", attr_name, out_val.bv_val);
+								ldap_memfree(out_val.bv_val);
+							}
 						}
 						
 						//appendStringInfo(&or_buf, "(%s=%s)", attr_name, val_str);
@@ -179,6 +189,7 @@ expr_to_ldap_filter(Node *node, PlannerInfo *root, RelOptInfo *baserel, Oid fore
 	if (IsA(node, BoolExpr))
 	{
 		BoolExpr *boolexpr = (BoolExpr *) node;
+		ListCell *lc;
 		StringInfoData buf;
 		initStringInfo(&buf);
 
@@ -191,7 +202,6 @@ expr_to_ldap_filter(Node *node, PlannerInfo *root, RelOptInfo *baserel, Oid fore
 		else
 			return NULL; /* Nicht unterstützt */
 
-		ListCell *lc;
 		foreach(lc, boolexpr->args)
 		{
 			char *subfilter = expr_to_ldap_filter((Node *) lfirst(lc), root, baserel, foreigntableid);

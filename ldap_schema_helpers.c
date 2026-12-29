@@ -76,7 +76,8 @@ AttrListType * Build_SingleAttrListType(const char * attr_name, const char * lda
 
 size_t AttrListTypeAppend(List* attrlist, AttrListType *value)
 {
-	lappend(attrlist, value);
+	attrlist = lappend(attrlist, value);
+	return list_length(attrlist);
 }
 
 void AttrListTypeFreeSingle(AttrListType **value)
